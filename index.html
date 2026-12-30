@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Siku</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-title" content="Siku">
+<meta name="theme-color" content="#E10600">
+<style>
+:root{--bg:#fff;--ink:#111;--card:#F4F4F5;--mute:#5C5C61;--red:#E10600;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--ink:#fff;--card:#1C1C1E;--mute:#AEAEB2}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;background:var(--bg);color:var(--ink);font:17px -apple-system,BlinkMacSystemFont,sans-serif;padding:calc(20px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
+h1{margin:0;font-size:34px}p{color:var(--mute);margin:4px 0}
+nav{display:flex;gap:8px;margin:16px 0}
+button,input,select{font:inherit;min-height:46px;border-radius:12px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);padding:0 12px}
+nav button{flex:1}
+button.on,.primary{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+.item{background:var(--card);border-radius:16px;padding:14px;margin-bottom:10px}
+.item.done b{text-decoration:line-through;color:var(--mute)}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.row button{font-size:14px;min-height:44px}
+form{display:grid;gap:10px;margin-top:20px}
+input,select{width:100%;min-width:0}
+</style>
+</head>
+<body>
+<p id="date"></p>
+<h1>Today</h1>
+<nav><button id="tToday" class="on">Today</button><button id="tNext">Coming up</button></nav>
+<main id="list"></main>
+<form id="form">
+  <select id="type" aria-label="Type"><option>Meal</option><option>Gym</option><option>Run</option><option>Meeting</option><option>CAT</option><option>Exam</option><option>Trip</option><option>Task</option></select>
+  <input id="title" placeholder="What is it? e.g. Lunch: rice and beans" aria-label="Title" required>
+  <input id="day" type="date" aria-label="Date" required>
+  <input id="time" type="time" aria-label="Time" required>
+  <select id="repeat" aria-label="Repeat"><option value="">Does not repeat</option><option value="daily">Every day</option><option value="weekly">Every week</option></select>
+  <button class="primary">Add to my day</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+let today = iso(new Date()), view = 'today', items = [];
+try { items = JSON.parse(localStorage.getItem('siku') || '[]'); } catch (e) { alert('Saved items could not be read.'); }
+function save() {
+  try { localStorage.setItem('siku', JSON.stringify(items)); }
+  catch (e) { alert('Could not save on this phone.'); }
+}
+const onToday = i => i.date === today || (i.date < today && (i.repeat === 'daily' ||
+  (i.repeat === 'weekly' && new Date(i.date).getDay() === new Date(today).getDay())));
+function button(text, action) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = text; b.onclick = action;
+  return b;
+}
+function calendar(i) {
+  const stamp = i.date.replaceAll('-', '') + 'T' + i.time.replace(':', '') + '00';
+  const early = ['CAT', 'Exam', 'Trip'].includes(i.type) ? '-P1D' : '-PT30M';
+  const name = (i.type + ': ' + i.title).replace(/[\\;,]/g, '\\$&');
+  const text = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Siku//EN', 'BEGIN:VEVENT',
+    'UID:' + i.id + '@siku', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''),
+    'DTSTART:' + stamp, 'DURATION:PT1H', 'SUMMARY:' + name,
+    ...(i.repeat ? ['RRULE:FREQ=' + i.repeat.toUpperCase()] : []),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + name, 'TRIGGER:' + early, 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
+  a.download = 'siku.ics';
+  a.click();
+}
+function render() {
+  today = iso(new Date());
+  $('date').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('tToday').className = view === 'today' ? 'on' : '';
+  $('tNext').className = view === 'next' ? 'on' : '';
+  document.querySelector('h1').textContent = view === 'today' ? 'Today' : 'Coming up';
+  const shown = items.filter(view === 'today' ? onToday : i => i.date > today)
+    .sort((a, b) => view === 'today' ? a.time.localeCompare(b.time) : (a.date + a.time).localeCompare(b.date + b.time));
+  $('list').replaceChildren(...shown.map(i => {
+    const card = document.createElement('div');
+    const done = view === 'today' && i.done === today;
+    card.className = 'item' + (done ? ' done' : '');
+    const title = document.createElement('b'), info = document.createElement('p'), row = document.createElement('div');
+    title.textContent = i.title;
+    info.textContent = [i.type, view === 'next' ? i.date : '', i.time].filter(Boolean).join(', ');
+    row.className = 'row';
+    if (view === 'today') row.append(button(done ? 'Undo' : 'Done', () => { i.done = done ? '' : today; save(); render(); }));
+    row.append(button('Remind me', () => calendar(i)), button('Delete', () => {
+      if (confirm('Delete "' + i.title + '"?')) { items = items.filter(x => x !== i); save(); render(); }
+    }));
+    card.append(title, info, row);
+    return card;
+  }));
+  if (!shown.length) $('list').textContent = view === 'today' ? 'Nothing planned yet. Add your first item below.' : 'Nothing coming up. Add a CAT, exam or trip below.';
+}
+$('form').onsubmit = e => {
+  e.preventDefault();
+  items.push({ id: Date.now(), type: $('type').value, title: $('title').value.trim(), date: $('day').value, time: $('time').value, repeat: $('repeat').value });
+  save(); $('title').value = ''; render();
+};
+$('tToday').onclick = () => { view = 'today'; render(); };
+$('tNext').onclick = () => { view = 'next'; render(); };
+document.addEventListener('visibilitychange', render);
+$('day').value = today;
+render();
+</script>
+</body>
+</html>
